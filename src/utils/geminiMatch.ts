@@ -1,5 +1,5 @@
 import type { LatLon, SatelliteCandidate } from '../types/skymatch';
-import { getTileBounds, latLonToTileXY, tileCenterLatLon } from './geo';
+import { getTileBounds, haversineMeters, latLonToTileXY, tileCenterLatLon } from './geo';
 
 export const DEFAULT_EARTH_SATELLITE_TEMPLATE =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
@@ -20,14 +20,36 @@ export interface GeminiGridTile {
   tileUrl: string;
 }
 
+export type CameraViewType = 'nadir_aerial' | 'oblique_aerial' | 'street_level' | 'unknown';
+
+export type GeminiLocationSource =
+  | 'exif_gps'
+  | 'gemini_search_geocoded'
+  | 'gemini_search_tile_refined'
+  | 'gemini_search'
+  | 'local_tile_match';
+
 export interface GeminiStage1SearchResult {
   placeName: string | null;
+  geocodingQuery: string | null;
+  cameraViewType: CameraViewType;
   detectedText: string[];
   visualClues: string[];
   lat: number | null;
   lon: number | null;
   searchConfidence: number;
   summary: string;
+}
+
+export interface GeocodedCandidate {
+  provider: 'nominatim' | 'esri';
+  lat: number;
+  lon: number;
+  displayName: string;
+  /** True when the candidate points to a specific building, monument, POI, street, or address rather than a broad city/state. */
+  isSpecific: boolean;
+  /** Normalized quality score in [0, 1]. */
+  score: number;
 }
 
 export interface GeminiStage2TileRanking {
@@ -38,6 +60,7 @@ export interface GeminiStage2TileRanking {
 
 export interface GeminiStage2MatchPayload {
   bestTileIndex: number;
+  visualMatchFound?: boolean;
   subTileX?: number;
   subTileY?: number;
   confidence: number;
@@ -61,6 +84,7 @@ export interface GeminiMapMatchResponse {
   matchedTileIndex: number;
   searchUsedCenter: LatLon;
   usedGlobalDiscovery: boolean;
+  locationSource: GeminiLocationSource;
   satelliteCandidates: SatelliteCandidate[];
   groundingSources: GeminiGroundingSource[];
   latencyMs: number;
@@ -69,6 +93,13 @@ export interface GeminiMapMatchResponse {
 
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
+}
+
+function countDecimalPlaces(val: number): number {
+  const s = String(val);
+  const dot = s.indexOf('.');
+  if (dot < 0) return 0;
+  return s.slice(dot + 1).replace(/0+$/, '').length;
 }
 
 function isPrivateOrLocalHostname(hostname: string): boolean {
@@ -207,12 +238,29 @@ function tryParseJsonCandidate(candidate: string): Record<string, unknown> | nul
   return null;
 }
 
+function normalizeCameraViewType(raw: unknown): CameraViewType {
+  if (typeof raw !== 'string') return 'unknown';
+  const normalized = raw.trim().toLowerCase();
+  if (normalized === 'nadir_aerial' || normalized === 'nadir' || normalized === 'top_down') {
+    return 'nadir_aerial';
+  }
+  if (normalized === 'oblique_aerial' || normalized === 'aerial') {
+    return 'oblique_aerial';
+  }
+  if (normalized === 'street_level' || normalized === 'ground' || normalized === 'street') {
+    return 'street_level';
+  }
+  return 'unknown';
+}
+
 /**
  * Parses Stage 1 Google Search-grounded text output from Gemini into validated coordinates & clues.
  */
 export function parseStage1SearchText(rawText: string): GeminiStage1SearchResult {
   const empty: GeminiStage1SearchResult = {
     placeName: null,
+    geocodingQuery: null,
+    cameraViewType: 'unknown',
     detectedText: [],
     visualClues: [],
     lat: null,
@@ -254,7 +302,8 @@ export function parseStage1SearchText(rawText: string): GeminiStage1SearchResult
     rawLat >= -85 &&
     rawLat <= 85 &&
     rawLon >= -180 &&
-    rawLon <= 180;
+    rawLon <= 180 &&
+    !(Math.abs(rawLat) < 1e-6 && Math.abs(rawLon) < 1e-6);
 
   const rawConf =
     typeof obj.searchConfidence === 'number'
@@ -271,11 +320,20 @@ export function parseStage1SearchText(rawText: string): GeminiStage1SearchResult
           .slice(0, 10)
       : [];
 
+  const placeName =
+    typeof obj.placeName === 'string' && obj.placeName.trim().length > 0
+      ? obj.placeName.trim()
+      : null;
+
+  const geocodingQuery =
+    typeof obj.geocodingQuery === 'string' && obj.geocodingQuery.trim().length > 0
+      ? obj.geocodingQuery.trim()
+      : placeName;
+
   return {
-    placeName:
-      typeof obj.placeName === 'string' && obj.placeName.trim().length > 0
-        ? obj.placeName.trim()
-        : null,
+    placeName,
+    geocodingQuery,
+    cameraViewType: normalizeCameraViewType(obj.cameraViewType),
     detectedText: toStringList(obj.detectedText),
     visualClues: toStringList(obj.visualClues),
     lat: validCoords ? rawLat : null,
@@ -285,6 +343,108 @@ export function parseStage1SearchText(rawText: string): GeminiStage1SearchResult
       typeof obj.summary === 'string' && obj.summary.trim().length > 0
         ? obj.summary.trim()
         : empty.summary,
+  };
+}
+
+/**
+ * Reconciles Gemini Stage 1 search coordinates with live real-world geocoder candidates
+ * (OSM Nominatim & Esri World Geocoder) so landmark/building pins land on the exact physical spot.
+ */
+export function reconcileStage1WithGeocoders(
+  stage1: GeminiStage1SearchResult,
+  candidates: GeocodedCandidate[],
+): {
+  lat: number | null;
+  lon: number | null;
+  usedGeocoder: boolean;
+  geocoderProvider: 'nominatim' | 'esri' | null;
+  effectiveConfidence: number;
+} {
+  const validCandidates = candidates.filter(
+    (c) =>
+      Number.isFinite(c.lat) &&
+      Number.isFinite(c.lon) &&
+      c.lat >= -85 &&
+      c.lat <= 85 &&
+      c.lon >= -180 &&
+      c.lon <= 180 &&
+      c.score >= 0.45,
+  );
+
+  // Rank: prefer specific POI/building/address hits, then Nominatim exact centroids, then score
+  const sorted = [...validCandidates].sort((a, b) => {
+    if (a.isSpecific !== b.isSpecific) return a.isSpecific ? -1 : 1;
+    const scoreDiff = b.score - a.score;
+    if (Math.abs(scoreDiff) > 0.08) return scoreDiff;
+    if (a.provider !== b.provider) return a.provider === 'nominatim' ? -1 : 1;
+    return scoreDiff;
+  });
+
+  const best = sorted[0] ?? null;
+
+  // Case 1: Stage 1 identified the place name but returned no coordinates — adopt geocoder hit
+  if (stage1.lat === null || stage1.lon === null) {
+    if (best && (stage1.searchConfidence >= 0.3 || Boolean(stage1.placeName))) {
+      return {
+        lat: Number(best.lat.toFixed(7)),
+        lon: Number(best.lon.toFixed(7)),
+        usedGeocoder: true,
+        geocoderProvider: best.provider,
+        effectiveConfidence: clamp(
+          Math.max(stage1.searchConfidence, best.isSpecific ? 0.78 : 0.6),
+          0,
+          0.95,
+        ),
+      };
+    }
+    return {
+      lat: null,
+      lon: null,
+      usedGeocoder: false,
+      geocoderProvider: null,
+      effectiveConfidence: stage1.searchConfidence,
+    };
+  }
+
+  // Case 2: Stage 1 returned coordinates — check if geocoder gives a sharper, consistent location
+  if (best) {
+    const stage1Center: LatLon = { lat: stage1.lat, lon: stage1.lon };
+    const distM = haversineMeters(stage1.lat, stage1.lon, best.lat, best.lon);
+    const stage1Decimals = Math.min(
+      countDecimalPlaces(stage1.lat),
+      countDecimalPlaces(stage1.lon),
+    );
+    const stage1IsCoarse = stage1Decimals <= 2 || stage1.searchConfidence < 0.72;
+
+    // Prefer specific building/POI geocoder coordinate when consistent with Stage 1 region
+    if (best.isSpecific && (distM <= 35_000 || (stage1IsCoarse && distM <= 150_000))) {
+      return {
+        lat: Number(best.lat.toFixed(7)),
+        lon: Number(best.lon.toFixed(7)),
+        usedGeocoder: true,
+        geocoderProvider: best.provider,
+        effectiveConfidence: clamp(Math.max(stage1.searchConfidence, 0.8), 0, 0.96),
+      };
+    }
+
+    // Even a non-specific geocoder hit helps if Stage 1 had coarse rounded coords and they agree closely
+    if (stage1IsCoarse && distM <= 15_000) {
+      return {
+        lat: Number(best.lat.toFixed(7)),
+        lon: Number(best.lon.toFixed(7)),
+        usedGeocoder: true,
+        geocoderProvider: best.provider,
+        effectiveConfidence: clamp(Math.max(stage1.searchConfidence, 0.65), 0, 0.9),
+      };
+    }
+  }
+
+  return {
+    lat: Number(stage1.lat.toFixed(7)),
+    lon: Number(stage1.lon.toFixed(7)),
+    usedGeocoder: false,
+    geocoderProvider: null,
+    effectiveConfidence: stage1.searchConfidence,
   };
 }
 
@@ -325,17 +485,27 @@ export function extractGroundingSources(groundingChunks: unknown): GeminiGroundi
   return results.slice(0, 8);
 }
 
+export interface ResolveRefinedMatchOptions {
+  /** Always keep fallbackCenter directly (e.g., exact EXIF GPS or street-level geocoded POI). */
+  forceExactCenter?: boolean;
+  /** Keep fallbackCenter unless Stage 2 reports a verified visual match above minTileScoreForRefinement. */
+  preserveExactCenterWhenUnverified?: boolean;
+  minTileScoreForRefinement?: number;
+}
+
 /**
  * Resolves Gemini's Stage 2 multimodal map-tile ranking into refined coordinates,
- * ranked SatelliteCandidate entries (with bounds for map tile outlines), and bounded metrics.
+ * ranked SatelliteCandidate entries, and bounded metrics.
  */
 export function resolveRefinedMapMatch(
   gridTiles: GeminiGridTile[],
   stage2: GeminiStage2MatchPayload,
   fallbackCenter: LatLon,
+  options: ResolveRefinedMatchOptions = {},
 ): {
   lat: number;
   lon: number;
+  usedTileRefinement: boolean;
   uncertaintyM: number;
   confidence: number;
   headingDeg: number | null;
@@ -369,11 +539,23 @@ export function resolveRefinedMapMatch(
   const requestedBest = tileByIndex.get(stage2.bestTileIndex);
   const winningTile = requestedBest ?? rankedTiles[0]?.tile ?? null;
   const matchedTileIndex = winningTile ? winningTile.tileIndex : 0;
+  const winningTileScore = winningTile
+    ? scoreByIndex.get(winningTile.tileIndex) ?? rankedTiles[0]?.score ?? 0
+    : 0;
+
+  const minScore = options.minTileScoreForRefinement ?? 0.58;
+  const visualMatchVerified =
+    stage2.visualMatchFound !== false && winningTileScore >= minScore;
+
+  const shouldUseTileCoords =
+    !options.forceExactCenter &&
+    Boolean(winningTile) &&
+    (!options.preserveExactCenterWhenUnverified || visualMatchVerified);
 
   let refinedLat = fallbackCenter.lat;
   let refinedLon = fallbackCenter.lon;
 
-  if (winningTile) {
+  if (shouldUseTileCoords && winningTile) {
     const [[south, west], [north, east]] = winningTile.bounds;
     const hasSubTile =
       typeof stage2.subTileX === 'number' &&
@@ -426,6 +608,7 @@ export function resolveRefinedMapMatch(
   return {
     lat: Number(refinedLat.toFixed(7)),
     lon: Number(refinedLon.toFixed(7)),
+    usedTileRefinement: shouldUseTileCoords,
     uncertaintyM,
     confidence,
     headingDeg,

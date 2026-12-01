@@ -661,6 +661,17 @@ export function SidebarPanels({
                   </div>
                 </div>
 
+                {geminiMatch.pinnedLocation && (
+                  <button
+                    type="button"
+                    onClick={geminiMatch.focusPin}
+                    className="flex w-full items-center justify-center gap-1.5 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
+                  >
+                    <Navigation className="h-3 w-3" aria-hidden="true" />
+                    Show pinned location on map
+                  </button>
+                )}
+
                 <p className="leading-relaxed text-slate-700">
                   {geminiMatch.latestMatch.reasoning}
                 </p>

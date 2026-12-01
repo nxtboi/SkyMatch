@@ -210,7 +210,7 @@ function extractEmbeddingFromDrawable(
 
 function encodeDrawableToJpegBase64(
   drawable: HTMLVideoElement | HTMLImageElement,
-  maxDimension = 768,
+  maxDimension = 512,
 ): string | null {
   const srcW =
     drawable instanceof HTMLVideoElement ? drawable.videoWidth : drawable.naturalWidth;

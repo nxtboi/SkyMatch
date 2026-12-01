@@ -7,13 +7,25 @@ import type {
 import type { CapturedQueryImages } from './useCnnVisualLocalizer';
 import { DEMO_START_POINT } from '../utils/demoFlight';
 import type { GeminiMapMatchResponse } from '../utils/geminiMatch';
-import { haversineMeters } from '../utils/geo';
+
+export interface GeminiMapPin {
+  lat: number;
+  lon: number;
+  placeName: string;
+  confidence: number;
+  uncertaintyM: number;
+  reasoning: string;
+  matchedTileLabel?: string;
+}
 
 export interface UseGeminiVisualMatchResult {
   isMatching: boolean;
   useGlobalSearch: boolean;
   setUseGlobalSearch: (enabled: boolean) => void;
   latestMatch: GeminiMapMatchResponse | null;
+  pinnedLocation: GeminiMapPin | null;
+  focusPin: () => void;
+  clearPin: () => void;
   error: string | null;
   clearError: () => void;
   runGeminiMatch: () => Promise<void>;
@@ -39,6 +51,7 @@ export function useGeminiVisualMatch({
   const [isMatching, setIsMatching] = useState<boolean>(false);
   const [useGlobalSearch, setUseGlobalSearch] = useState<boolean>(true);
   const [latestMatch, setLatestMatch] = useState<GeminiMapMatchResponse | null>(null);
+  const [pinnedLocation, setPinnedLocation] = useState<GeminiMapPin | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const runGeminiMatch = useCallback(async () => {
@@ -88,18 +101,25 @@ export function useGeminiVisualMatch({
       const match = body as GeminiMapMatchResponse;
       setLatestMatch(match);
 
-      // Pause 1 Hz local CNN loop so it doesn't overwrite Gemini's matched position 1 second later
+      // Pause 1 Hz local CNN loop so it doesn't overwrite Gemini's matched coordinates
       setCnnRunning(false);
 
-      const jumpDistanceM = haversineMeters(
-        searchCenter.lat,
-        searchCenter.lon,
-        match.lat,
-        match.lon,
-      );
-      if (match.usedGlobalDiscovery || jumpDistanceM > 60) {
-        jumpToEarthLocation(match.lat, match.lon, 18);
-      }
+      const topTile = match.satelliteCandidates[0];
+      const nextPin: GeminiMapPin = {
+        lat: match.lat,
+        lon: match.lon,
+        placeName: match.placeName,
+        confidence: match.confidence,
+        uncertaintyM: match.uncertaintyM,
+        reasoning: match.reasoning,
+        matchedTileLabel: topTile
+          ? `z${topTile.tileZ}/${topTile.tileX}/${topTile.tileY}`
+          : undefined,
+      };
+      setPinnedLocation(nextPin);
+
+      // Always pin and navigate the map directly to Gemini's matched coordinates
+      jumpToEarthLocation(match.lat, match.lon, 18);
 
       const estimateSource =
         captured.downwardBase64 && captured.forwardBase64
@@ -151,6 +171,15 @@ export function useGeminiVisualMatch({
     useGlobalSearch,
   ]);
 
+  const focusPin = useCallback(() => {
+    if (!pinnedLocation) return;
+    jumpToEarthLocation(pinnedLocation.lat, pinnedLocation.lon, 18);
+  }, [jumpToEarthLocation, pinnedLocation]);
+
+  const clearPin = useCallback(() => {
+    setPinnedLocation(null);
+  }, []);
+
   const clearError = useCallback(() => {
     setError(null);
   }, []);
@@ -160,6 +189,9 @@ export function useGeminiVisualMatch({
     useGlobalSearch,
     setUseGlobalSearch,
     latestMatch,
+    pinnedLocation,
+    focusPin,
+    clearPin,
     error,
     clearError,
     runGeminiMatch,

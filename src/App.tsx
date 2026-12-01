@@ -199,41 +199,20 @@ export default function App() {
             </div>
           </div>
 
-          {/* Full Interactive MapView */}
+          {/* Clean Interactive Earth MapView (Gemini Match Pin Only) */}
           <MapView
-            currentEstimate={mapState.currentEstimate}
-            flightHistory={mapState.flightHistory}
             baseLayer={mapState.baseLayer}
             onSelectBaseLayer={mapState.setBaseLayer}
-            layers={mapState.layers}
-            onToggleLayer={mapState.toggleLayer}
-            onSetAllLayers={mapState.setAllLayers}
-            followMode={mapState.followMode}
-            onDisableFollow={() => mapState.setFollowMode(false)}
-            onRecenter={mapState.recenterOnDrone}
-            recenterNonce={mapState.recenterNonce}
-            fitToFlightNonce={mapState.fitToFlightNonce}
-            onFitToFlight={mapState.requestFitToFlight}
             mapJumpTarget={mapState.mapJumpTarget}
             onJumpToEarthLocation={mapState.jumpToEarthLocation}
             startPoint={mapState.startPoint}
             onSetStartPoint={mapState.setStartPoint}
             isSettingStartPoint={mapState.isSettingStartPoint}
             onToggleSetStartPoint={mapState.setIsSettingStartPoint}
-            clearConfirmOpen={mapState.clearConfirmOpen}
-            onOpenClearConfirm={mapState.openClearConfirm}
-            onCancelClearConfirm={mapState.cancelClearConfirm}
-            onConfirmClearPath={mapState.confirmClearPath}
-            legendOpen={mapState.legendOpen}
-            onToggleLegend={mapState.setLegendOpen}
             layersPanelOpen={mapState.layersPanelOpen}
             onToggleLayersPanel={mapState.setLayersPanelOpen}
             cursorCoords={mapState.cursorCoords}
             onCursorMove={mapState.setCursorCoords}
-            isStale={isStale}
-            staleAgeSec={mapState.staleAgeSec}
-            bridgeStatus="connected"
-            onReconnectBridge={() => {}}
             tileError={mapState.tileError}
             onTileError={mapState.reportTileError}
             onDismissTileError={mapState.dismissTileError}
@@ -241,9 +220,9 @@ export default function App() {
             onRetryTileLayer={mapState.retryTileLayer}
             tileSettings={mapState.tileSettings}
             onUpdateTileSettings={mapState.updateTileSettings}
-            droppedPinMode={false}
-            useConfidenceColors={false}
-            referencePins={[]}
+            geminiPin={geminiMatch.pinnedLocation}
+            onFocusGeminiPin={geminiMatch.focusPin}
+            onClearGeminiPin={geminiMatch.clearPin}
           />
         </div>
 

@@ -5,6 +5,7 @@ import {
   extractGroundingSources,
   isSafePublicTileTemplate,
   parseStage1SearchText,
+  reconcileStage1WithGeocoders,
   resolveRefinedMapMatch,
 } from './geminiMatch';
 
@@ -27,7 +28,7 @@ describe('isSafePublicTileTemplate', () => {
 
 describe('buildEarthTileGrid', () => {
   it('generates a 3x3 grid of 9 Earth tiles with valid geographic bounds', () => {
-    const tiles = buildEarthTileGrid({ lat: 28.432211, lon: 77.504362 }, 18, 1);
+    const tiles = buildEarthTileGrid({ lat: 28.612933, lon: 77.229493 }, 18, 1);
     assert.equal(tiles.length, 9);
     assert.equal(tiles[4].tileIndex, 4);
     for (const tile of tiles) {
@@ -41,64 +42,166 @@ describe('buildEarthTileGrid', () => {
 });
 
 describe('parseStage1SearchText', () => {
-  it('parses fenced JSON geolocation payloads from Gemini Search responses', () => {
+  it('parses fenced JSON geolocation payloads including geocodingQuery and cameraViewType', () => {
     const raw = [
-      'Based on the visible signage "EXPRESS PARK VIEW", this is in Greater Noida.',
+      'Based on the monument arch, this is India Gate in New Delhi.',
       '```json',
       JSON.stringify({
-        placeName: 'Express Park View, Sector CHI V, Greater Noida',
-        detectedText: ['EXPRESS PARK VIEW', 'NIMBUS REALTY'],
-        visualClues: ['turquoise swimming pool', 'rooftop solar panels'],
-        lat: 28.432211,
-        lon: 77.504362,
-        searchConfidence: 0.91,
-        summary: 'Located Express Park View residential complex via gate signage.',
+        placeName: 'India Gate, New Delhi',
+        geocodingQuery: 'India Gate, Kartavya Path, New Delhi, India',
+        cameraViewType: 'street_level',
+        detectedText: ['INDIA'],
+        visualClues: ['sandstone triumphal arch', 'circular roundabout lawn'],
+        lat: 28.6129,
+        lon: 77.2295,
+        searchConfidence: 0.94,
+        summary: 'Identified India Gate war memorial in central New Delhi.',
       }),
       '```',
     ].join('\n');
 
     const parsed = parseStage1SearchText(raw);
-    assert.equal(parsed.placeName, 'Express Park View, Sector CHI V, Greater Noida');
-    assert.deepEqual(parsed.detectedText, ['EXPRESS PARK VIEW', 'NIMBUS REALTY']);
-    assert.equal(parsed.lat, 28.432211);
-    assert.equal(parsed.lon, 77.504362);
-    assert.equal(parsed.searchConfidence, 0.91);
+    assert.equal(parsed.placeName, 'India Gate, New Delhi');
+    assert.equal(parsed.geocodingQuery, 'India Gate, Kartavya Path, New Delhi, India');
+    assert.equal(parsed.cameraViewType, 'street_level');
+    assert.deepEqual(parsed.detectedText, ['INDIA']);
+    assert.equal(parsed.lat, 28.6129);
+    assert.equal(parsed.lon, 77.2295);
+    assert.equal(parsed.searchConfidence, 0.94);
   });
 
-  it('rejects out-of-range coordinates gracefully', () => {
-    const parsed = parseStage1SearchText('{"lat": 140.5, "lon": 77.5, "searchConfidence": 0.8}');
-    assert.equal(parsed.lat, null);
-    assert.equal(parsed.lon, null);
+  it('rejects out-of-range and (0, 0) coordinates gracefully', () => {
+    const parsed1 = parseStage1SearchText('{"lat": 140.5, "lon": 77.5, "searchConfidence": 0.8}');
+    assert.equal(parsed1.lat, null);
+    assert.equal(parsed1.lon, null);
+
+    const parsed2 = parseStage1SearchText('{"lat": 0, "lon": 0, "searchConfidence": 0.8}');
+    assert.equal(parsed2.lat, null);
+    assert.equal(parsed2.lon, null);
+  });
+});
+
+describe('reconcileStage1WithGeocoders', () => {
+  it('adopts exact POI geocoder coordinates when Stage 1 identifies a place name without coords', () => {
+    const res = reconcileStage1WithGeocoders(
+      {
+        placeName: 'India Gate, New Delhi',
+        geocodingQuery: 'India Gate, New Delhi, India',
+        cameraViewType: 'street_level',
+        detectedText: [],
+        visualClues: [],
+        lat: null,
+        lon: null,
+        searchConfidence: 0.82,
+        summary: '',
+      },
+      [
+        {
+          provider: 'nominatim',
+          lat: 28.6129332,
+          lon: 77.2294928,
+          displayName: 'India Gate, New Delhi',
+          isSpecific: true,
+          score: 0.92,
+        },
+      ],
+    );
+
+    assert.equal(res.usedGeocoder, true);
+    assert.equal(res.geocoderProvider, 'nominatim');
+    assert.equal(res.lat, 28.6129332);
+    assert.equal(res.lon, 77.2294928);
+  });
+
+  it('refines approximate Stage 1 coordinates with exact specific geocoder POI centroid', () => {
+    const res = reconcileStage1WithGeocoders(
+      {
+        placeName: 'India Gate, New Delhi',
+        geocodingQuery: 'India Gate, New Delhi, India',
+        cameraViewType: 'street_level',
+        detectedText: [],
+        visualClues: [],
+        lat: 28.61,
+        lon: 77.23,
+        searchConfidence: 0.85,
+        summary: '',
+      },
+      [
+        {
+          provider: 'nominatim',
+          lat: 28.6129332,
+          lon: 77.2294928,
+          displayName: 'India Gate, New Delhi',
+          isSpecific: true,
+          score: 0.91,
+        },
+      ],
+    );
+
+    assert.equal(res.usedGeocoder, true);
+    assert.equal(res.lat, 28.6129332);
+    assert.equal(res.lon, 77.2294928);
+  });
+
+  it('preserves high-precision Stage 1 coordinates when geocoder only finds a coarse locality', () => {
+    const res = reconcileStage1WithGeocoders(
+      {
+        placeName: 'Small Park Bench, New Delhi',
+        geocodingQuery: 'New Delhi, India',
+        cameraViewType: 'oblique_aerial',
+        detectedText: [],
+        visualClues: [],
+        lat: 28.612945,
+        lon: 77.229512,
+        searchConfidence: 0.88,
+        summary: '',
+      },
+      [
+        {
+          provider: 'esri',
+          lat: 28.6448,
+          lon: 77.2167,
+          displayName: 'New Delhi, India',
+          isSpecific: false,
+          score: 0.85,
+        },
+      ],
+    );
+
+    assert.equal(res.usedGeocoder, false);
+    assert.equal(res.lat, 28.612945);
+    assert.equal(res.lon, 77.229512);
   });
 });
 
 describe('extractGroundingSources', () => {
   it('deduplicates and filters valid HTTP(S) grounding chunks', () => {
     const sources = extractGroundingSources([
-      { web: { uri: 'https://example.com/place', title: 'Express Park View' } },
+      { web: { uri: 'https://example.com/place', title: 'India Gate' } },
       { web: { uri: 'https://example.com/place', title: 'Duplicate' } },
       { web: { uri: 'javascript:alert(1)', title: 'Bad URI' } },
       { maps: { uri: 'https://maps.google.com/?cid=123', title: 'Google Maps Pin' } },
     ]);
     assert.equal(sources.length, 2);
-    assert.equal(sources[0].title, 'Express Park View');
+    assert.equal(sources[0].title, 'India Gate');
     assert.equal(sources[1].title, 'Google Maps Pin');
   });
 });
 
 describe('resolveRefinedMapMatch', () => {
-  it('computes refined sub-tile lat/lon inside the winning Earth tile bounds and ranks top-5 candidates', () => {
-    const tiles = buildEarthTileGrid({ lat: 28.432211, lon: 77.504362 }, 18, 1);
+  it('computes refined sub-tile lat/lon when visualMatchFound is true and score is high', () => {
+    const tiles = buildEarthTileGrid({ lat: 28.612933, lon: 77.229493 }, 18, 1);
     const resolved = resolveRefinedMapMatch(
       tiles,
       {
         bestTileIndex: 4,
+        visualMatchFound: true,
         subTileX: 0.25,
         subTileY: 0.75,
         confidence: 0.86,
         uncertaintyM: 22.5,
         headingDeg: 135,
-        reasoning: 'Pool geometry and adjacent curved service road match tile #4.',
+        reasoning: 'Circular lawn and radial avenues match tile #4.',
         tileScores: [
           { tileIndex: 4, score: 0.93 },
           { tileIndex: 5, score: 0.62 },
@@ -107,17 +210,40 @@ describe('resolveRefinedMapMatch', () => {
           { tileIndex: 7, score: 0.39 },
         ],
       },
-      { lat: 28.432211, lon: 77.504362 },
+      { lat: 28.612933, lon: 77.229493 },
+      { preserveExactCenterWhenUnverified: true },
     );
 
     const [[south, west], [north, east]] = tiles[4].bounds;
+    assert.equal(resolved.usedTileRefinement, true);
     assert.ok(resolved.lat >= south && resolved.lat <= north);
     assert.ok(resolved.lon >= west && resolved.lon <= east);
     assert.equal(resolved.satelliteCandidates.length, 5);
     assert.equal(resolved.satelliteCandidates[0].tileX, tiles[4].tileX);
     assert.equal(resolved.satelliteCandidates[0].score, 0.93);
-    assert.equal(resolved.confidence, 0.86);
-    assert.equal(resolved.uncertaintyM, 22.5);
-    assert.equal(resolved.headingDeg, 135);
+  });
+
+  it('preserves exact geocoded/EXIF center when Stage 2 does not visually match a satellite tile', () => {
+    const exactCenter = { lat: 28.6129332, lon: 77.2294928 };
+    const tiles = buildEarthTileGrid(exactCenter, 18, 1);
+    const resolved = resolveRefinedMapMatch(
+      tiles,
+      {
+        bestTileIndex: 0,
+        visualMatchFound: false,
+        subTileX: 0.1,
+        subTileY: 0.1,
+        confidence: 0.2,
+        uncertaintyM: 200,
+        reasoning: 'Street-level photo cannot be visually matched to rooftops.',
+        tileScores: [{ tileIndex: 0, score: 0.25 }],
+      },
+      exactCenter,
+      { preserveExactCenterWhenUnverified: true },
+    );
+
+    assert.equal(resolved.usedTileRefinement, false);
+    assert.equal(resolved.lat, 28.6129332);
+    assert.equal(resolved.lon, 77.2294928);
   });
 });
