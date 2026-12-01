@@ -605,9 +605,18 @@ export function resolveRefinedMapMatch(
       ? Number((((stage2.headingDeg % 360) + 360) % 360).toFixed(1))
       : null;
 
+  const finalLat =
+    Number.isFinite(refinedLat) && refinedLat >= -85 && refinedLat <= 85
+      ? refinedLat
+      : fallbackCenter.lat;
+  const finalLon =
+    Number.isFinite(refinedLon) && refinedLon >= -180 && refinedLon <= 180
+      ? refinedLon
+      : fallbackCenter.lon;
+
   return {
-    lat: Number(refinedLat.toFixed(7)),
-    lon: Number(refinedLon.toFixed(7)),
+    lat: Number(finalLat.toFixed(7)),
+    lon: Number(finalLon.toFixed(7)),
     usedTileRefinement: shouldUseTileCoords,
     uncertaintyM,
     confidence,

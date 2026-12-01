@@ -90,10 +90,18 @@ export function useGeminiVisualMatch({
         | { error?: string; code?: string }
         | null;
 
-      if (!response.ok || !body || !('lat' in body) || typeof body.lat !== 'number') {
+      if (
+        !response.ok ||
+        !body ||
+        !('lat' in body) ||
+        typeof body.lat !== 'number' ||
+        !Number.isFinite(body.lat)
+      ) {
         const message =
           (body && 'error' in body && typeof body.error === 'string' && body.error) ||
-          `Gemini visual matching failed (HTTP ${response.status}).`;
+          (response.ok
+            ? 'Gemini could not determine valid coordinates from the photo. Please try another photo or set search center.'
+            : `Gemini visual matching failed (HTTP ${response.status}).`);
         setError(message);
         return;
       }

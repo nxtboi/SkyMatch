@@ -499,10 +499,10 @@ export async function runGeminiImageSearchAndMapMatch(
 
     const stage1Prompt = [
       'You are an expert OSINT geospatial visual localization analyst.',
-      'Carefully inspect every visual detail in the query photo(s):',
+      'Carefully inspect every visual detail in the query photo(s) and tell the gps coordinates of centre of this image:',
       '1. Transcribe ALL readable signage, shop names, street signs, gate text, banners, logos, language/script, license plate formats, and building markings.',
       '2. Identify recognizable landmarks, monuments, campuses, bridges, intersections, skylines, architectural styles, road markings, and distinctive satellite-visible features (pools, solar panels, courtyards, stadiums, rivers, intersections).',
-      '3. Actively run Google Search queries on the visible text, landmarks, and visual features to find the EXACT real-world location (specific building, monument, campus, street intersection, or address) and its precise WGS-84 coordinates (to 5-6 decimal places).',
+      '3. Actively run Google Search queries on the visible text, landmarks, and visual features to tell the gps coordinates of centre of this image with exact real-world latitude and longitude (to 5-6 decimal places).',
       locationContextLine,
       'Return your findings as a single valid JSON object inside a ```json``` block with this exact schema:',
       '{',
@@ -529,7 +529,7 @@ export async function runGeminiImageSearchAndMapMatch(
             },
             config: {
               tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
+              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
             },
           }),
         ),
