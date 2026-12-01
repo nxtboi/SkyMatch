@@ -1,0 +1,101 @@
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+    font-family: var(--font-sans);
+  }
+}
+
+/* Precision Leaflet refinements for crisp ground-station legibility on Earth imagery */
+.leaflet-container {
+  font-family: var(--font-sans);
+  background: #0f172a;
+}
+
+.skymatch-earth-night .leaflet-container {
+  background: #060b14;
+}
+
+.skymatch-earth-night .leaflet-tile-pane {
+  filter: brightness(56%) contrast(116%) saturate(72%);
+}
+
+.leaflet-container.skymatch-crosshair,
+.leaflet-container.skymatch-crosshair .leaflet-grab {
+  cursor: crosshair !important;
+}
+
+.leaflet-popup-content-wrapper {
+  border-radius: 0.5rem;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.14);
+  padding: 0;
+}
+
+.leaflet-popup-content {
+  margin: 0;
+  min-width: 210px;
+}
+
+.leaflet-control-attribution {
+  font-size: 11px !important;
+  background: rgba(255, 255, 255, 0.9) !important;
+  color: #334155 !important;
+  padding: 2px 6px !important;
+  border-top-left-radius: 4px;
+}
+
+.leaflet-control-scale-line {
+  border-color: #334155 !important;
+  background: rgba(255, 255, 255, 0.88) !important;
+  color: #0f172a !important;
+  font-family: var(--font-mono);
+  font-size: 11px !important;
+  font-weight: 500;
+  padding: 1px 6px !important;
+}
+
+.skymatch-drone-label {
+  background: rgba(15, 23, 42, 0.9);
+  color: #f8fafc;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 4px;
+  padding: 2px 6px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+}
+
+.skymatch-drone-label::before {
+  display: none;
+}
+
+.skymatch-error-label {
+  background: rgba(255, 255, 255, 0.95);
+  color: #b91c1c;
+  border: 1px solid rgba(220, 38, 38, 0.35);
+  border-radius: 3px;
+  padding: 1px 4px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+}
+
+.skymatch-error-label::before {
+  display: none;
+}

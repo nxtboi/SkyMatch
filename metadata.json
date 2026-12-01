@@ -1,0 +1,8 @@
+{
+  "name": "SkyMatch",
+  "description": "Interactive drone visual-localization telemetry dashboard with real-time map tracking, uncertainty visualization, GPS comparison, and satellite/street-view candidate matching.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
