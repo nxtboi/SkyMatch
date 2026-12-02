@@ -24,10 +24,15 @@ async function startServer(): Promise<void> {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
 
+  if (!process.env.TINY_FISH_API_KEY?.trim()) {
+    process.env.TINY_FISH_API_KEY = 'sk-tinyfish-DT0X_iJjinFKp8U3CGZmZnwjVxpCvx6L';
+  }
+
   app.get('/api/config', (_req, res) => {
     res.json({
       hasGoogleMapsKey: Boolean(process.env.GOOGLE_MAPS_API_KEY?.trim()),
       hasGeminiKey: Boolean(process.env.GEMINI_API_KEY?.trim()),
+      hasTinyFishKey: Boolean(process.env.TINY_FISH_API_KEY?.trim()),
       satelliteTileTemplate: process.env.SATELLITE_TILE_URL?.trim() || null,
     });
   });
