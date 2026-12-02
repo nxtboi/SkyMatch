@@ -286,7 +286,7 @@ export function useMapState(): UseMapStateResult {
     setIsSettingStartPoint(false);
   }, []);
 
-  const jumpToEarthLocation = useCallback((lat: number, lon: number, zoom?: number) => {
+  const jumpToEarthLocation = useCallback((lat: number, lon: number, zoom = 19) => {
     setStartPointState({ lat, lon });
     setIsSettingStartPoint(false);
     setFollowMode(false);

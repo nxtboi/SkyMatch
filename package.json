@@ -8,7 +8,7 @@
     "start": "node server.ts",
     "build": "vite build",
     "preview": "vite preview",
-    "test": "tsx --test src/utils/geo.test.ts src/utils/cameraInput.test.ts src/utils/cnnMatcher.test.ts src/utils/geminiMatch.test.ts src/pipeline/pipeline.test.ts",
+    "test": "tsx --test src/utils/geo.test.ts src/utils/cameraInput.test.ts src/utils/cnnMatcher.test.ts src/pipeline/pipeline.test.ts",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit"
   },

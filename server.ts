@@ -32,7 +32,7 @@ async function startServer(): Promise<void> {
     });
   });
 
-  // Server-side Gemini visual image search (Google Search grounding) + Earth map tile matching
+  // Server-side Gemini image search (Google Search grounding) + Earth tile visual matching
   app.post('/api/gemini/match-map', async (req, res) => {
     try {
       const payload = (req.body ?? {}) as GeminiMatchMapRequest;
@@ -41,17 +41,15 @@ async function startServer(): Promise<void> {
     } catch (err) {
       if (err instanceof GeminiMatchHttpError) {
         res.status(err.status).json({
-          source: 'gemini_api',
           code: err.code,
           error: err.message,
         });
         return;
       }
       const message =
-        err instanceof Error ? err.message : 'Unexpected error while matching image with Gemini.';
-      res.status(502).json({
-        source: 'gemini_api',
-        code: 'GEMINI_INTERNAL_ERROR',
+        err instanceof Error ? err.message : 'Unexpected error during Gemini visual map match.';
+      res.status(500).json({
+        code: 'INTERNAL_ERROR',
         error: message,
       });
     }
@@ -94,14 +92,6 @@ async function startServer(): Promise<void> {
 
     try {
       const response = await fetch(upstream.toString());
-      if (response.status === 429) {
-        res.status(429).json({
-          source: 'streetview_api',
-          code: 'RATE_LIMITED',
-          error: 'Google Street View Static API rate limit exceeded.',
-        });
-        return;
-      }
       if (!response.ok) {
         res.status(response.status).json({
           source: 'streetview_api',
@@ -159,14 +149,6 @@ async function startServer(): Promise<void> {
 
     try {
       const response = await fetch(upstream.toString());
-      if (response.status === 429) {
-        res.status(429).json({
-          source: 'google_static_maps',
-          code: 'RATE_LIMITED',
-          error: 'Google Maps Static API rate limit exceeded.',
-        });
-        return;
-      }
       if (!response.ok) {
         res.status(response.status).json({
           source: 'google_static_maps',
@@ -186,6 +168,76 @@ async function startServer(): Promise<void> {
         code: 'NETWORK_ERROR',
         error: 'Unable to reach Google Maps Static API.',
       });
+    }
+  });
+
+  // Server-side location search (Google Geocoding API if key available, or Nominatim fallback)
+  app.get('/api/search/location', async (req, res) => {
+    const query = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    if (!query) {
+      res.status(400).json({ error: 'Search query q is required.' });
+      return;
+    }
+
+    const apiKey = process.env.GOOGLE_MAPS_API_KEY?.trim();
+    if (apiKey) {
+      try {
+        const upstream = new URL('https://maps.googleapis.com/maps/api/geocode/json');
+        upstream.searchParams.set('address', query);
+        upstream.searchParams.set('key', apiKey);
+        const resp = await fetch(upstream.toString());
+        const data = (await resp.json()) as {
+          status: string;
+          results?: Array<{
+            formatted_address: string;
+            geometry: { location: { lat: number; lng: number } };
+          }>;
+        };
+
+        if (data.status === 'OK' && data.results && data.results.length > 0) {
+          const r = data.results[0];
+          res.json({
+            source: 'google_geocoding',
+            name: r.formatted_address,
+            lat: r.geometry.location.lat,
+            lon: r.geometry.location.lng,
+          });
+          return;
+        }
+      } catch {
+        // Fallback to nominatim if google geocoding fails
+      }
+    }
+
+    try {
+      const nominatimUrl = new URL('https://nominatim.openstreetmap.org/search');
+      nominatimUrl.searchParams.set('format', 'json');
+      nominatimUrl.searchParams.set('q', query);
+      nominatimUrl.searchParams.set('limit', '1');
+
+      const resp = await fetch(nominatimUrl.toString(), {
+        headers: { 'User-Agent': 'SkyMatch-OSINT-App/1.0' },
+      });
+      const results = (await resp.json()) as Array<{
+        display_name: string;
+        lat: string;
+        lon: string;
+      }>;
+
+      if (Array.isArray(results) && results.length > 0) {
+        const r = results[0];
+        res.json({
+          source: 'search_geocoding',
+          name: r.display_name,
+          lat: parseFloat(r.lat),
+          lon: parseFloat(r.lon),
+        });
+        return;
+      }
+
+      res.status(404).json({ error: 'Location not found.' });
+    } catch {
+      res.status(502).json({ error: 'Location search request failed.' });
     }
   });
 

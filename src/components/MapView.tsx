@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import L from 'leaflet';
 import markerIcon2x from 'leaflet/dist/images/marker-icon-2x.png';
 import markerIcon from 'leaflet/dist/images/marker-icon.png';
@@ -14,22 +14,22 @@ import {
 } from 'react-leaflet';
 import {
   AlertTriangle,
-  Crosshair,
   Globe,
   Layers,
   MapPin,
+  Search,
   X,
 } from 'lucide-react';
 import type {
   BaseLayerId,
   LatLon,
+  LocalizerEstimate,
   TileProviderSettings,
 } from '../types/skymatch';
 import type { GeminiMapPin } from '../hooks/useGeminiVisualMatch';
 import type { TileLoadErrorState } from '../hooks/useMapState';
 import {
   formatCoord,
-  formatLatLonDMS,
   parseEarthMapUrl,
 } from '../utils/geo';
 import { DEMO_START_POINT } from '../utils/demoFlight';
@@ -98,7 +98,7 @@ function escapeHtml(raw: string): string {
     .replaceAll("'", '&#39;');
 }
 
-function createGeminiPinIcon(pin: GeminiMapPin): L.DivIcon {
+function createGeminiPinIcon(pin: { lat: number; lon: number; placeName: string }): L.DivIcon {
   const safePlace = escapeHtml(pin.placeName);
   const coordsText = `${pin.lat.toFixed(6)}, ${pin.lon.toFixed(6)}`;
   return L.divIcon({
@@ -112,9 +112,9 @@ function createGeminiPinIcon(pin: GeminiMapPin): L.DivIcon {
           <path d="M18 1.5C9.44 1.5 2.5 8.44 2.5 17C2.5 28.2 18 42.5 18 42.5C18 42.5 33.5 28.2 33.5 17C33.5 8.44 26.56 1.5 18 1.5Z" fill="#E11D48" stroke="#FFFFFF" stroke-width="2.4"/>
           <circle cx="18" cy="16.5" r="5.5" fill="#FFFFFF"/>
         </svg>
-        <div class="skymatch-drone-label" style="position:absolute;left:50%;top:46px;transform:translateX(-50%);pointer-events:none;text-align:center;line-height:1.3;max-width:240px;overflow:hidden;text-overflow:ellipsis;">
-          <div style="font-weight:700;">${safePlace}</div>
-          <div style="font-size:10px;opacity:0.92;">${coordsText}</div>
+        <div style="position:absolute;left:50%;top:46px;transform:translateX(-50%);pointer-events:none;text-align:center;line-height:1.3;max-width:240px;overflow:hidden;text-overflow:ellipsis;">
+          <div style="font-weight:700;font-size:11px;color:#0f172a;background:rgba(255,255,255,0.92);padding:1px 6px;border-radius:4px;box-shadow:0 1px 3px rgba(0,0,0,0.2);">${safePlace}</div>
+          <div style="font-size:10px;color:#475569;background:rgba(255,255,255,0.92);padding:1px 4px;border-radius:3px;margin-top:2px;">${coordsText}</div>
         </div>
       </div>
     `,
@@ -168,14 +168,20 @@ function MapController({
     return () => observer.disconnect();
   }, [map]);
 
-  // Smoothly fly the map directly to the target coordinates (Gemini match or Earth URL)
+  // Smoothly fly the map directly to the exact target coordinates
   useEffect(() => {
     if (!mapJumpTarget) return;
-    const targetZoom = mapJumpTarget.zoom ?? Math.max(map.getZoom(), 18);
-    map.flyTo([mapJumpTarget.lat, mapJumpTarget.lon], targetZoom, {
-      animate: true,
-      duration: 1.0,
-    });
+    const targetZoom = mapJumpTarget.zoom ?? 19;
+    const { lat, lon } = mapJumpTarget;
+    if (Number.isFinite(lat) && Number.isFinite(lon)) {
+      const timer = setTimeout(() => {
+        map.flyTo([lat, lon], targetZoom, {
+          animate: true,
+          duration: 0.8,
+        });
+      }, 60);
+      return () => clearTimeout(timer);
+    }
   }, [mapJumpTarget?.nonce, map]);
 
   useMapEvents({
@@ -193,56 +199,6 @@ function MapController({
   });
 
   return null;
-}
-
-function GeminiPinMarker({ pin }: { pin: GeminiMapPin }) {
-  const markerRef = useRef<L.Marker | null>(null);
-  const icon = useMemo(() => createGeminiPinIcon(pin), [pin]);
-
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      markerRef.current?.openPopup();
-    }, 350);
-    return () => clearTimeout(timer);
-  }, [pin.lat, pin.lon, pin.placeName]);
-
-  return (
-    <Marker
-      ref={markerRef}
-      position={[pin.lat, pin.lon]}
-      icon={icon}
-      zIndexOffset={900}
-    >
-      <Popup autoPanPaddingTopLeft={[16, 76]} autoPanPaddingBottomRight={[16, 36]}>
-        <div className="w-64 p-3 text-xs text-slate-800" data-testid="gemini-pin-popup">
-          <div className="mb-1 pr-5 font-semibold text-slate-900">{pin.placeName}</div>
-          <div className="mb-2 rounded border border-slate-200 bg-slate-50 px-2 py-1.5 font-mono text-[11px] text-slate-900 tabular-nums">
-            <div>
-              {formatCoord(pin.lat, 6)}, {formatCoord(pin.lon, 6)}
-            </div>
-            <div className="text-[10px] text-slate-600">
-              {formatLatLonDMS(pin.lat, pin.lon)}
-            </div>
-          </div>
-          <p className="mb-2 line-clamp-3 text-[11px] leading-snug text-slate-700">{pin.reasoning}</p>
-          <dl className="grid grid-cols-2 gap-x-3 gap-y-1 font-mono text-[11px] tabular-nums">
-            <dt className="text-slate-500">Confidence</dt>
-            <dd className="text-right font-semibold text-slate-900">
-              {(pin.confidence * 100).toFixed(0)}%
-            </dd>
-            <dt className="text-slate-500">Accuracy est.</dt>
-            <dd className="text-right text-slate-900">±{pin.uncertaintyM.toFixed(0)} m</dd>
-            {pin.matchedTileLabel && (
-              <>
-                <dt className="text-slate-500">Earth tile</dt>
-                <dd className="text-right text-slate-900">{pin.matchedTileLabel}</dd>
-              </>
-            )}
-          </dl>
-        </div>
-      </Popup>
-    </Marker>
-  );
 }
 
 export interface MapViewProps {
@@ -265,9 +221,8 @@ export interface MapViewProps {
   onRetryTileLayer: () => void;
   tileSettings: TileProviderSettings;
   onUpdateTileSettings: (patch: Partial<TileProviderSettings>) => void;
-  geminiPin: GeminiMapPin | null;
-  onFocusGeminiPin: () => void;
-  onClearGeminiPin: () => void;
+  pinnedLocation?: GeminiMapPin | null;
+  currentEstimate?: LocalizerEstimate | null;
 }
 
 export function MapView({
@@ -290,9 +245,8 @@ export function MapView({
   onRetryTileLayer,
   tileSettings,
   onUpdateTileSettings,
-  geminiPin,
-  onFocusGeminiPin,
-  onClearGeminiPin,
+  pinnedLocation,
+  currentEstimate,
 }: MapViewProps) {
   const [earthUrlOpen, setEarthUrlOpen] = useState(false);
   const [earthUrlDraft, setEarthUrlDraft] = useState(
@@ -302,6 +256,32 @@ export function MapView({
     kind: 'ok' | 'error';
     text: string;
   } | null>(null);
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchMessage, setSearchMessage] = useState<string | null>(null);
+
+  const handleSearchLocation = async () => {
+    const q = searchQuery.trim();
+    if (!q) return;
+    setSearchLoading(true);
+    setSearchMessage(null);
+    try {
+      const res = await fetch(`/api/search/location?q=${encodeURIComponent(q)}`);
+      const data = (await res.json()) as { lat?: number; lon?: number; name?: string; error?: string };
+      if (!res.ok || data.error || typeof data.lat !== 'number' || typeof data.lon !== 'number') {
+        setSearchMessage(data.error || 'Location not found.');
+        return;
+      }
+      onJumpToEarthLocation(data.lat, data.lon, 17);
+      setSearchMessage(`Found: ${data.name || q}`);
+      setSearchQuery('');
+    } catch {
+      setSearchMessage('Search network error.');
+    } finally {
+      setSearchLoading(false);
+    }
+  };
 
   const handleApplyEarthUrl = () => {
     const parsed = parseEarthMapUrl(earthUrlDraft);
@@ -343,8 +323,8 @@ export function MapView({
 
   const basemap = getBasemapConfig(baseLayer, tileSettings);
   const initialCenter: [number, number] = [
-    geminiPin?.lat ?? startPoint?.lat ?? DEMO_START_POINT.lat,
-    geminiPin?.lon ?? startPoint?.lon ?? DEMO_START_POINT.lon,
+    startPoint?.lat ?? DEMO_START_POINT.lat,
+    startPoint?.lon ?? DEMO_START_POINT.lon,
   ];
   const isEarthNight = baseLayer === 'earth_night';
 
@@ -415,29 +395,36 @@ export function MapView({
             Earth URL
           </button>
 
-          {/* Gemini Pin Focus & Clear Controls (visible when a Gemini pin is placed) */}
-          {geminiPin && (
-            <>
-              <span className="mx-0.5 h-4 w-px bg-slate-200" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={onFocusGeminiPin}
-                data-testid="focus-gemini-pin-btn"
-                className="flex items-center gap-1.5 rounded-md bg-rose-600 px-2.5 py-1.5 text-xs font-medium text-white whitespace-nowrap transition-colors hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-600"
-              >
-                <Crosshair className="h-3.5 w-3.5" aria-hidden="true" />
-                Go to pin
-              </button>
-              <button
-                type="button"
-                onClick={onClearGeminiPin}
-                aria-label="Clear pinned location"
-                className="flex items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-600 whitespace-nowrap transition-colors hover:bg-slate-100 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-sky-600"
-              >
-                <X className="h-3.5 w-3.5" aria-hidden="true" />
-                Clear pin
-              </button>
-            </>
+          {/* Location Search Bar */}
+          <div className="flex items-center gap-1 border-l border-slate-200 pl-1.5">
+            <Search className="h-3.5 w-3.5 text-slate-400 shrink-0" aria-hidden="true" />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchMessage(null);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') void handleSearchLocation();
+              }}
+              placeholder="Search location..."
+              aria-label="Search location by name"
+              className="w-36 sm:w-48 rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:border-sky-600 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={searchLoading}
+              onClick={() => void handleSearchLocation()}
+              className="rounded bg-slate-900 px-2 py-1 text-xs font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+            >
+              {searchLoading ? '...' : 'Go'}
+            </button>
+          </div>
+          {searchMessage && (
+            <div className="absolute top-14 left-3 z-[1010] rounded-md border border-slate-200 bg-white/95 px-3 py-1.5 text-xs text-slate-800 shadow-md">
+              {searchMessage}
+            </div>
           )}
         </div>
 
@@ -554,7 +541,7 @@ export function MapView({
           : 'Move cursor for coordinates'}
       </div>
 
-      {/* Interactive Leaflet Earth Map — Clean Imagery + Gemini Match Pin Only */}
+      {/* Interactive Leaflet Earth Map */}
       <MapContainer
         center={initialCenter}
         zoom={17}
@@ -598,15 +585,38 @@ export function MapView({
           </>
         )}
 
+        {pinnedLocation && (
+          <Marker
+            position={[pinnedLocation.lat, pinnedLocation.lon]}
+            icon={createGeminiPinIcon({
+              lat: pinnedLocation.lat,
+              lon: pinnedLocation.lon,
+              placeName: pinnedLocation.placeName,
+            })}
+          >
+            <Popup>
+              <div className="p-1 text-xs">
+                <div className="font-bold text-slate-900">{pinnedLocation.placeName}</div>
+                <div className="mt-1 font-mono text-[11px] text-slate-600">
+                  {pinnedLocation.lat.toFixed(6)}, {pinnedLocation.lon.toFixed(6)}
+                </div>
+                <div className="mt-1 text-[11px] text-slate-500">
+                  Confidence: {(pinnedLocation.confidence * 100).toFixed(0)}% · Uncertainty: {pinnedLocation.uncertaintyM.toFixed(0)}m
+                </div>
+                <p className="mt-1.5 text-[11px] text-slate-700 leading-snug">
+                  {pinnedLocation.reasoning}
+                </p>
+              </div>
+            </Popup>
+          </Marker>
+        )}
+
         <MapController
           mapJumpTarget={mapJumpTarget}
           isSettingStartPoint={isSettingStartPoint}
           onCursorMove={onCursorMove}
           onPickStartPoint={onSetStartPoint}
         />
-
-        {/* Pinned Gemini Matched Location */}
-        {geminiPin && <GeminiPinMarker pin={geminiPin} />}
       </MapContainer>
     </div>
   );

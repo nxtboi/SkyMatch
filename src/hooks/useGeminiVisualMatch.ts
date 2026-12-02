@@ -33,6 +33,7 @@ export interface UseGeminiVisualMatchResult {
 
 interface UseGeminiVisualMatchArgs {
   startPoint: LatLon | null;
+  hasExplicitSearchCenter?: boolean;
   tileSettings: TileProviderSettings;
   captureQueryImages: () => CapturedQueryImages;
   setCnnRunning: (running: boolean) => void;
@@ -42,6 +43,7 @@ interface UseGeminiVisualMatchArgs {
 
 export function useGeminiVisualMatch({
   startPoint,
+  hasExplicitSearchCenter = false,
   tileSettings,
   captureQueryImages,
   setCnnRunning,
@@ -53,6 +55,19 @@ export function useGeminiVisualMatch({
   const [latestMatch, setLatestMatch] = useState<GeminiMapMatchResponse | null>(null);
   const [pinnedLocation, setPinnedLocation] = useState<GeminiMapPin | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const focusPin = useCallback(() => {
+    if (!pinnedLocation) return;
+    jumpToEarthLocation(pinnedLocation.lat, pinnedLocation.lon, 19);
+  }, [jumpToEarthLocation, pinnedLocation]);
+
+  const clearPin = useCallback(() => {
+    setPinnedLocation(null);
+  }, []);
+
+  const clearError = useCallback(() => {
+    setError(null);
+  }, []);
 
   const runGeminiMatch = useCallback(async () => {
     setError(null);
@@ -77,6 +92,8 @@ export function useGeminiVisualMatch({
           forwardImageBase64: captured.forwardBase64,
           forwardMimeType: 'image/jpeg',
           searchCenter,
+          hasExplicitSearchCenter,
+          exifGps: captured.exifGps ?? null,
           zoom: tileSettings.searchTileZoom,
           useGlobalSearch,
           customSatelliteUrl: tileSettings.useCustomSatellite
@@ -90,18 +107,10 @@ export function useGeminiVisualMatch({
         | { error?: string; code?: string }
         | null;
 
-      if (
-        !response.ok ||
-        !body ||
-        !('lat' in body) ||
-        typeof body.lat !== 'number' ||
-        !Number.isFinite(body.lat)
-      ) {
+      if (!response.ok || !body || !('lat' in body) || typeof body.lat !== 'number') {
         const message =
           (body && 'error' in body && typeof body.error === 'string' && body.error) ||
-          (response.ok
-            ? 'Gemini could not determine valid coordinates from the photo. Please try another photo or set search center.'
-            : `Gemini visual matching failed (HTTP ${response.status}).`);
+          `Gemini visual matching failed (HTTP ${response.status}).`;
         setError(message);
         return;
       }
@@ -127,7 +136,7 @@ export function useGeminiVisualMatch({
       setPinnedLocation(nextPin);
 
       // Always pin and navigate the map directly to Gemini's matched coordinates
-      jumpToEarthLocation(match.lat, match.lon, 18);
+      jumpToEarthLocation(match.lat, match.lon, 19);
 
       const estimateSource =
         captured.downwardBase64 && captured.forwardBase64
@@ -168,6 +177,7 @@ export function useGeminiVisualMatch({
     }
   }, [
     captureQueryImages,
+    hasExplicitSearchCenter,
     ingestEstimate,
     jumpToEarthLocation,
     setCnnRunning,
@@ -178,19 +188,6 @@ export function useGeminiVisualMatch({
     tileSettings.useCustomSatellite,
     useGlobalSearch,
   ]);
-
-  const focusPin = useCallback(() => {
-    if (!pinnedLocation) return;
-    jumpToEarthLocation(pinnedLocation.lat, pinnedLocation.lon, 18);
-  }, [jumpToEarthLocation, pinnedLocation]);
-
-  const clearPin = useCallback(() => {
-    setPinnedLocation(null);
-  }, []);
-
-  const clearError = useCallback(() => {
-    setError(null);
-  }, []);
 
   return {
     isMatching,

@@ -2,12 +2,15 @@ import { useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
+  ExternalLink,
   Loader2,
+  MapPin,
   Pause,
   Play,
   RefreshCw,
   Sparkles,
   Upload,
+  X,
 } from 'lucide-react';
 import { MapView } from './components/MapView';
 import { SidebarPanels } from './components/SidebarPanels';
@@ -42,9 +45,6 @@ export default function App() {
     ingestEstimate: mapState.ingestEstimate,
     jumpToEarthLocation: mapState.jumpToEarthLocation,
   });
-
-  const isStale =
-    !cnn.cnnRunning && Boolean(geminiMatch.latestMatch) ? false : mapState.isStale;
 
   return (
     <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900 lg:h-screen lg:overflow-hidden">
@@ -135,12 +135,13 @@ export default function App() {
                 ref={quickCnnUploadRef}
                 type="file"
                 accept="image/*"
-                aria-label="Upload aerial photo for Live CNN Match"
+                aria-label="Upload aerial photo for Gemini & CNN Match"
                 className="hidden"
-                onChange={(e) => {
+                onChange={async (e) => {
                   const file = e.target.files?.[0];
                   if (file) {
-                    void cnn.uploadPhotoForSlot('downward', file);
+                    await cnn.uploadPhotoForSlot('downward', file);
+                    void geminiMatch.runGeminiMatch();
                   }
                   e.target.value = '';
                 }}
@@ -148,25 +149,25 @@ export default function App() {
 
               <button
                 type="button"
-                onClick={cnn.runSingleMatchNow}
-                className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-800 whitespace-nowrap transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-600"
-              >
-                CNN Match
-              </button>
-
-              <button
-                type="button"
                 disabled={geminiMatch.isMatching}
                 onClick={() => void geminiMatch.runGeminiMatch()}
                 data-testid="gemini-match-toolbar-btn"
-                className="flex items-center gap-1.5 rounded-md bg-slate-900 px-2.5 py-1 font-medium text-white whitespace-nowrap transition-colors hover:bg-slate-800 disabled:cursor-wait disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-sky-600"
+                className="flex items-center gap-1.5 rounded-md bg-rose-600 px-3 py-1 font-semibold text-white whitespace-nowrap transition-colors hover:bg-rose-700 disabled:cursor-wait disabled:opacity-65 shadow-xs focus-visible:outline-2 focus-visible:outline-sky-600"
               >
                 {geminiMatch.isMatching ? (
                   <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                 ) : (
                   <Sparkles className="h-3.5 w-3.5" aria-hidden="true" />
                 )}
-                {geminiMatch.isMatching ? 'Searching map...' : 'Gemini Match'}
+                {geminiMatch.isMatching ? 'Matching map...' : 'Gemini Match Photo'}
+              </button>
+
+              <button
+                type="button"
+                onClick={cnn.runSingleMatchNow}
+                className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-white px-2.5 py-1 font-medium text-slate-800 whitespace-nowrap transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-600"
+              >
+                CNN Match
               </button>
 
               <label className="flex items-center gap-1.5 text-[11px] text-slate-700 whitespace-nowrap">
@@ -199,7 +200,73 @@ export default function App() {
             </div>
           </div>
 
-          {/* Clean Interactive Earth MapView (Gemini Match Pin Only) */}
+          {geminiMatch.error && (
+            <div
+              role="alert"
+              data-testid="gemini-match-error"
+              className="flex items-center justify-between gap-3 border-b border-red-200 bg-red-50 px-4 py-2 text-xs text-red-900"
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-red-600" aria-hidden="true" />
+                <span className="truncate">{geminiMatch.error}</span>
+              </div>
+              <button
+                type="button"
+                onClick={geminiMatch.clearError}
+                aria-label="Dismiss Gemini match error"
+                className="rounded p-0.5 text-red-700 hover:bg-red-100"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {geminiMatch.pinnedLocation && (
+            <div
+              data-testid="gemini-match-result-bar"
+              className="flex flex-wrap items-center justify-between gap-2 border-b border-rose-200 bg-rose-50/70 px-4 py-1.5 text-xs text-slate-800"
+            >
+              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-rose-600" aria-hidden="true" />
+                <span className="font-semibold text-slate-900 truncate max-w-xs">
+                  {geminiMatch.pinnedLocation.placeName}
+                </span>
+                <span className="font-mono text-[11px] text-slate-600 tabular-nums">
+                  {geminiMatch.pinnedLocation.lat.toFixed(6)}, {geminiMatch.pinnedLocation.lon.toFixed(6)}
+                </span>
+                {geminiMatch.latestMatch && geminiMatch.latestMatch.groundingSources.length > 0 && (
+                  <a
+                    href={geminiMatch.latestMatch.groundingSources[0].uri}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline"
+                  >
+                    Source
+                    <ExternalLink className="h-3 w-3" aria-hidden="true" />
+                  </a>
+                )}
+              </div>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={geminiMatch.focusPin}
+                  className="rounded border border-rose-200 bg-white px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-50"
+                >
+                  Focus Pin
+                </button>
+                <button
+                  type="button"
+                  onClick={geminiMatch.clearPin}
+                  aria-label="Clear Gemini match pin"
+                  className="rounded p-0.5 text-slate-500 hover:bg-rose-100 hover:text-slate-900"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Clean Interactive Earth MapView */}
           <MapView
             baseLayer={mapState.baseLayer}
             onSelectBaseLayer={mapState.setBaseLayer}
@@ -220,9 +287,8 @@ export default function App() {
             onRetryTileLayer={mapState.retryTileLayer}
             tileSettings={mapState.tileSettings}
             onUpdateTileSettings={mapState.updateTileSettings}
-            geminiPin={geminiMatch.pinnedLocation}
-            onFocusGeminiPin={geminiMatch.focusPin}
-            onClearGeminiPin={geminiMatch.clearPin}
+            pinnedLocation={geminiMatch.pinnedLocation}
+            currentEstimate={mapState.currentEstimate}
           />
         </div>
 
@@ -232,11 +298,10 @@ export default function App() {
           historyCount={mapState.flightHistory.length}
           averageErrorMeters={mapState.averageErrorMeters}
           latestErrorMeters={mapState.latestErrorMeters}
-          isStale={isStale}
+          isStale={mapState.isStale}
           staleAgeSec={mapState.staleAgeSec}
           cameras={cameras}
           cnn={cnn}
-          geminiMatch={geminiMatch}
           tileSettings={mapState.tileSettings}
           onUpdateTileSettings={mapState.updateTileSettings}
           activeTabletTab={activeTabletTab}

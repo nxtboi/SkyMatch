@@ -27,7 +27,6 @@ import type {
   UploadedCnnPhoto,
   UseCnnVisualLocalizerResult,
 } from '../hooks/useCnnVisualLocalizer';
-import type { UseGeminiVisualMatchResult } from '../hooks/useGeminiVisualMatch';
 import type { CameraSlot, VideoInputDeviceOption } from '../utils/cameraInput';
 import {
   DOWNWARD_CAMERA_IMAGE,
@@ -48,7 +47,6 @@ interface SidebarPanelsProps {
   staleAgeSec: number;
   cameras: UseDualCameraInputResult;
   cnn: UseCnnVisualLocalizerResult;
-  geminiMatch: UseGeminiVisualMatchResult;
   tileSettings: TileProviderSettings;
   onUpdateTileSettings: (patch: Partial<TileProviderSettings>) => void;
   activeTabletTab: 'estimate' | 'cameras' | 'settings';
@@ -338,7 +336,6 @@ export function SidebarPanels({
   staleAgeSec,
   cameras,
   cnn,
-  geminiMatch,
   tileSettings,
   onUpdateTileSettings,
   activeTabletTab,
@@ -377,11 +374,7 @@ export function SidebarPanels({
                 ±{currentEstimate.uncertaintyM.toFixed(1)}
                 <span className="ml-1 text-xs font-normal text-slate-500">m radius</span>
               </div>
-              {geminiMatch.latestMatch && (
-                <div className="mt-0.5 truncate text-[11px] font-medium text-sky-700">
-                  Gemini: {geminiMatch.latestMatch.placeName}
-                </div>
-              )}
+
             </div>
             <div className="text-right">
               <div className="text-[11px] text-slate-500">Confidence</div>
@@ -565,185 +558,12 @@ export function SidebarPanels({
         onClearUploadedPhoto={() => cnn.clearUploadedPhoto('forward')}
       />
 
-      {/* Live CNN & Gemini Visual Matching Readout (Earth View Satellite + Street View) */}
+      {/* Live CNN Visual Matching Readout (Earth View Satellite + Street View) */}
       <div
         aria-label="CNN visual matching readout"
         className="space-y-3.5 border-t border-slate-200 pt-3.5"
       >
-          {/* Gemini Image Search & Earth Map Matching */}
-          <div
-            data-testid="gemini-map-match-panel"
-            aria-label="Gemini visual image search and map matching"
-            className="space-y-2.5"
-          >
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                  <Sparkles className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
-                  <span>Gemini Image Search &amp; Map Match</span>
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  Searches photo via Google Search &amp; aligns with Earth tiles
-                </p>
-              </div>
-              <button
-                type="button"
-                disabled={geminiMatch.isMatching}
-                onClick={() => void geminiMatch.runGeminiMatch()}
-                data-testid="gemini-match-sidebar-btn"
-                className="flex shrink-0 items-center gap-1 rounded-md bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-white whitespace-nowrap transition-colors hover:bg-slate-800 disabled:cursor-wait disabled:opacity-65 focus-visible:outline-2 focus-visible:outline-sky-600"
-              >
-                {geminiMatch.isMatching ? (
-                  <>
-                    <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                    Matching...
-                  </>
-                ) : (
-                  <>
-                    <Sparkles className="h-3 w-3" aria-hidden="true" />
-                    Search &amp; Match
-                  </>
-                )}
-              </button>
-            </div>
-
-            <label className="flex items-center gap-2 text-[11px] text-slate-700">
-              <input
-                type="checkbox"
-                checked={geminiMatch.useGlobalSearch}
-                onChange={(e) => geminiMatch.setUseGlobalSearch(e.target.checked)}
-                className="h-3.5 w-3.5 accent-sky-600"
-              />
-              <span>Global Google Search discovery (find anywhere on Earth)</span>
-            </label>
-
-            {geminiMatch.error && (
-              <div
-                role="alert"
-                data-testid="gemini-match-error"
-                className="flex items-start justify-between gap-2 rounded-md border border-red-200 bg-red-50 px-2.5 py-2 text-[11px] text-red-800"
-              >
-                <span className="leading-snug">{geminiMatch.error}</span>
-                <button
-                  type="button"
-                  onClick={geminiMatch.clearError}
-                  aria-label="Dismiss Gemini error"
-                  className="shrink-0 rounded p-0.5 text-red-700 hover:bg-red-100"
-                >
-                  <X className="h-3.5 w-3.5" aria-hidden="true" />
-                </button>
-              </div>
-            )}
-
-            {geminiMatch.latestMatch && (
-              <div
-                data-testid="gemini-match-result"
-                className="space-y-2.5 rounded-md border border-slate-200 bg-slate-50 p-2.5 text-[11px]"
-              >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="truncate font-semibold text-slate-900">
-                      {geminiMatch.latestMatch.placeName}
-                    </div>
-                    <div className="font-mono text-[10px] text-slate-600 tabular-nums">
-                      {formatCoord(geminiMatch.latestMatch.lat, 6)},{' '}
-                      {formatCoord(geminiMatch.latestMatch.lon, 6)} · ±
-                      {geminiMatch.latestMatch.uncertaintyM.toFixed(0)} m
-                    </div>
-                  </div>
-                  <div className="shrink-0 text-right font-mono tabular-nums">
-                    <div className="font-semibold text-slate-900">
-                      {(geminiMatch.latestMatch.confidence * 100).toFixed(0)}%
-                    </div>
-                    <div className="text-[10px] text-slate-500">
-                      {(geminiMatch.latestMatch.latencyMs / 1000).toFixed(1)}s
-                    </div>
-                  </div>
-                </div>
-
-                {geminiMatch.pinnedLocation && (
-                  <button
-                    type="button"
-                    onClick={geminiMatch.focusPin}
-                    className="flex w-full items-center justify-center gap-1.5 rounded border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-medium text-rose-800 transition-colors hover:bg-rose-100 focus-visible:outline-2 focus-visible:outline-rose-600"
-                  >
-                    <Navigation className="h-3 w-3" aria-hidden="true" />
-                    Show pinned location on map
-                  </button>
-                )}
-
-                <p className="leading-relaxed text-slate-700">
-                  {geminiMatch.latestMatch.reasoning}
-                </p>
-
-                {geminiMatch.latestMatch.detectedText.length > 0 && (
-                  <div className="text-[10px] text-slate-600">
-                    <span className="font-medium text-slate-800">Visible text: </span>
-                    {geminiMatch.latestMatch.detectedText.join(', ')}
-                  </div>
-                )}
-
-                {geminiMatch.latestMatch.visualClues.length > 0 && (
-                  <div className="text-[10px] text-slate-600">
-                    <span className="font-medium text-slate-800">Matched features: </span>
-                    {geminiMatch.latestMatch.visualClues.join(' · ')}
-                  </div>
-                )}
-
-                {geminiMatch.latestMatch.satelliteCandidates[0]?.tileUrl && (
-                  <div className="flex items-center gap-2.5 border-t border-slate-200 pt-2">
-                    <img
-                      src={geminiMatch.latestMatch.satelliteCandidates[0].tileUrl}
-                      alt="Top Gemini matched Earth satellite tile"
-                      referrerPolicy="no-referrer"
-                      className="h-12 w-12 shrink-0 rounded border border-slate-200 object-cover"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <div className="font-medium text-slate-800">
-                        Best Earth Tile Match ·{' '}
-                        <span className="font-mono tabular-nums">
-                          {(geminiMatch.latestMatch.satelliteCandidates[0].score * 100).toFixed(0)}%
-                        </span>
-                      </div>
-                      <div className="truncate font-mono text-[10px] text-slate-500 tabular-nums">
-                        z{geminiMatch.latestMatch.satelliteCandidates[0].tileZ}/
-                        {geminiMatch.latestMatch.satelliteCandidates[0].tileX}/
-                        {geminiMatch.latestMatch.satelliteCandidates[0].tileY} ·{' '}
-                        {geminiMatch.latestMatch.usedGlobalDiscovery
-                          ? 'Global search'
-                          : 'Local grid'}
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {geminiMatch.latestMatch.groundingSources.length > 0 && (
-                  <div className="space-y-1 border-t border-slate-200 pt-2">
-                    <div className="text-[10px] font-medium text-slate-700">
-                      Google Search sources
-                    </div>
-                    <ul className="space-y-1">
-                      {geminiMatch.latestMatch.groundingSources.map((src) => (
-                        <li key={src.uri} className="truncate">
-                          <a
-                            href={src.uri}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex max-w-full items-center gap-1 text-[10px] text-sky-700 hover:underline"
-                          >
-                            <ExternalLink className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
-                            <span className="truncate">{src.title}</span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          <div className="space-y-3 border-t border-slate-200 pt-3.5">
+          <div className="space-y-3">
             <div className="flex items-baseline justify-between gap-2">
               <div>
                 <h3 className="text-xs font-semibold text-slate-900">CNN Imagery Match</h3>

@@ -33,6 +33,7 @@ import {
   latLonToTileXY,
   tileCenterLatLon,
 } from '../utils/geo';
+import { extractExifGpsFromFile } from '../utils/exifGps';
 
 const STREETVIEW_GALLERY_SPEC = [
   {
@@ -114,6 +115,7 @@ export interface CapturedQueryImages {
   forwardBase64: string | null;
   downwardSource: CnnVisualInputSource;
   forwardSource: CnnVisualInputSource;
+  exifGps: LatLon | null;
 }
 
 export interface UseCnnVisualLocalizerResult {
@@ -292,6 +294,10 @@ export function useCnnVisualLocalizer({
   const uploadedUrlsRef = useRef<{
     downward: string | null;
     forward: string | null;
+  }>({ downward: null, forward: null });
+  const uploadedExifRef = useRef<{
+    downward: LatLon | null;
+    forward: LatLon | null;
   }>({ downward: null, forward: null });
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const currentEstimateRef = useRef<LocalizerEstimate | null>(currentEstimate);
@@ -660,18 +666,21 @@ export function useCnnVisualLocalizer({
 
       const objectUrl = URL.createObjectURL(file);
       try {
-        const decodedImg = await new Promise<HTMLImageElement>((resolve, reject) => {
-          const img = new Image();
-          img.onload = () => {
-            if (img.naturalWidth === 0 || img.naturalHeight === 0) {
-              reject(new Error('Image has zero dimensions.'));
-            } else {
-              resolve(img);
-            }
-          };
-          img.onerror = () => reject(new Error('Failed to decode uploaded photo.'));
-          img.src = objectUrl;
-        });
+        const [decodedImg, exifGps] = await Promise.all([
+          new Promise<HTMLImageElement>((resolve, reject) => {
+            const img = new Image();
+            img.onload = () => {
+              if (img.naturalWidth === 0 || img.naturalHeight === 0) {
+                reject(new Error('Image has zero dimensions.'));
+              } else {
+                resolve(img);
+              }
+            };
+            img.onerror = () => reject(new Error('Failed to decode uploaded photo.'));
+            img.src = objectUrl;
+          }),
+          extractExifGpsFromFile(file),
+        ]);
 
         const prevUrl = uploadedUrlsRef.current[slot];
         if (prevUrl) {
@@ -680,6 +689,7 @@ export function useCnnVisualLocalizer({
 
         uploadedUrlsRef.current[slot] = objectUrl;
         uploadedImagesRef.current[slot] = decodedImg;
+        uploadedExifRef.current[slot] = exifGps;
 
         setUploadedPhotos((prev) => ({
           ...prev,
@@ -709,6 +719,7 @@ export function useCnnVisualLocalizer({
         uploadedUrlsRef.current[slot] = null;
       }
       uploadedImagesRef.current[slot] = null;
+      uploadedExifRef.current[slot] = null;
       setUploadError(null);
       setUploadedPhotos((prev) => ({
         ...prev,
@@ -764,6 +775,7 @@ export function useCnnVisualLocalizer({
       forwardBase64: fwdDrawable ? encodeDrawableToJpegBase64(fwdDrawable) : null,
       downwardSource: downDrawable ? resolved.downward : 'inactive',
       forwardSource: fwdDrawable ? resolved.forward : 'inactive',
+      exifGps: uploadedExifRef.current.downward ?? uploadedExifRef.current.forward ?? null,
     };
   }, [cameras.downward.status, cameras.forward.status, getVideoElement, useSampleWhenNoCamera]);
 

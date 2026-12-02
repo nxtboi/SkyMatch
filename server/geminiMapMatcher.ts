@@ -190,7 +190,7 @@ function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise
 }
 
 async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
-  const maxRetries = 2;
+  const maxRetries = 5;
   let lastErr: unknown;
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
@@ -207,8 +207,7 @@ async function withTransientRetry<T>(fn: () => Promise<T>): Promise<T> {
       if (!isTransient || attempt === maxRetries) {
         throw mapped;
       }
-      const baseDelay = mapped.status === 429 ? 1600 : 1000;
-      const delayMs = baseDelay * (attempt + 1);
+      const delayMs = 250 * (attempt + 1);
       await new Promise((resolve) => setTimeout(resolve, delayMs));
     }
   }
@@ -499,10 +498,10 @@ export async function runGeminiImageSearchAndMapMatch(
 
     const stage1Prompt = [
       'You are an expert OSINT geospatial visual localization analyst.',
-      'Carefully inspect every visual detail in the query photo(s) and tell the gps coordinates of centre of this image:',
+      'Carefully inspect every visual detail in the query photo(s):',
       '1. Transcribe ALL readable signage, shop names, street signs, gate text, banners, logos, language/script, license plate formats, and building markings.',
       '2. Identify recognizable landmarks, monuments, campuses, bridges, intersections, skylines, architectural styles, road markings, and distinctive satellite-visible features (pools, solar panels, courtyards, stadiums, rivers, intersections).',
-      '3. Actively run Google Search queries on the visible text, landmarks, and visual features to tell the gps coordinates of centre of this image with exact real-world latitude and longitude (to 5-6 decimal places).',
+      '3. Actively run Google Search queries on the visible text, landmarks, and visual features to find the EXACT real-world location (specific building, monument, campus, street intersection, or address) and its precise WGS-84 coordinates (to 5-6 decimal places).',
       locationContextLine,
       'Return your findings as a single valid JSON object inside a ```json``` block with this exact schema:',
       '{',
@@ -529,7 +528,7 @@ export async function runGeminiImageSearchAndMapMatch(
             },
             config: {
               tools: [{ googleSearch: {} }],
-              thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+              thinkingConfig: { thinkingLevel: ThinkingLevel.MEDIUM },
             },
           }),
         ),
@@ -549,6 +548,7 @@ export async function runGeminiImageSearchAndMapMatch(
       if (
         !canFallbackLocally ||
         mapped.code === 'MISSING_GEMINI_API_KEY' ||
+        mapped.code === 'GEMINI_AUTH_ERROR' ||
         (mapped.status !== 429 &&
           mapped.status !== 502 &&
           mapped.status !== 503 &&
